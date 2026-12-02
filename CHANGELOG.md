@@ -14,6 +14,10 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 - Mapeamento YAML para recursos FHIR com notação de propriedades, conversores de tipo, diretivas `fallback`, `padrao`, `valor`, `lista` + `item` e sobreposições `porVersao` (R4 vs R5)
 - `FhirUnits`: conversão canônica de unidades fisiológicas IEEE 11073-10101 (MDC) para UCUM
 - `FhirWriter`: serialização e montagem de recursos e Bundles a partir de Map ou VO (`write()`) e conversão direta de mensagens HL7 v2 `ORU^R01` para FHIR `Bundle` (`convert()`) com `Patient`, `Device` (identificador EUI-64) e `Observation`
+  - unidade do `OBX-6` com componentes convertida para UCUM (componente 1, depois componente 2, depois campo inteiro); unidade desconhecida fica como texto, sem `system` nem `code`
+  - valor pelo `OBX-2`: `NM`/`SN` em `valueQuantity` (ou `valueString` se não for numérico), `CNE`/`CWE`/`CE`/`CF` em `valueCodeableConcept`, `ST`/`TX`/`FT` em `valueString`
+  - sistema de código pelo `OBX-3.3` (`MDC`, `LN`, `SCT`/`SNM`, `UCUM`); códigos privados (ex.: `99FICT`) saem sem `system`
+  - `Patient` com nome, `birthDate`, `gender` e tipo/emissor do identificador
 
 ## [0.2.0] - 2026-11-19
 
