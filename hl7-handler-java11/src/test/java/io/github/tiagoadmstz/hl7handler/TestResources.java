@@ -6,11 +6,11 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
-final class TestResources {
+public final class TestResources {
 
     private TestResources() {}
 
-    static String read(String resourcePath) {
+    public static String read(String resourcePath) {
         try (InputStream in = TestResources.class.getResourceAsStream(resourcePath)) {
             if (in == null) {
                 throw new IllegalArgumentException("Test resource not found: " + resourcePath);

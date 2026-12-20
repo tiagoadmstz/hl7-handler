@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.time.DateTimeException;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,6 +29,7 @@ import java.util.regex.Pattern;
 public final class FhirMapToJsonTransformer {
 
     private static final Pattern PATH_INDEX_PATTERN = Pattern.compile("^(.*?)\\[(\\d+)\\]$");
+    private static final String MDC_SYSTEM = "urn:iso:std:iso:11073:10101";
 
     private final JsonMapper jsonMapper;
     private final FhirVersion version;
@@ -100,10 +102,52 @@ public final class FhirMapToJsonTransformer {
             ArrayNode identifiers = patient.putArray("identifier");
             ObjectNode idNode = identifiers.addObject();
             idNode.put("value", patientId);
-            String patientName = message.get("PID.5.1");
-            if (patientName != null && !patientName.isEmpty()) {
-                ArrayNode names = patient.putArray("name");
-                names.addObject().put("family", patientName);
+            String identifierType = message.get("PID.3.5");
+            if (!isBlank(identifierType)) {
+                idNode.putObject("type").putArray("coding").addObject()
+                    .put("system", "http://terminology.hl7.org/CodeSystem/v2-0203")
+                    .put("code", identifierType);
+            }
+            String identifierAssigner = message.get("PID.3.4");
+            if (!isBlank(identifierAssigner)) {
+                idNode.putObject("assigner").put("display", identifierAssigner);
+            }
+            String familyName = message.get("PID.5.1");
+            String givenName = message.get("PID.5.2");
+            String middleName = message.get("PID.5.3");
+            if (!isBlank(familyName) || !isBlank(givenName)) {
+                ObjectNode name = patient.putArray("name").addObject();
+                if (!isBlank(familyName)) {
+                    name.put("family", familyName);
+                }
+                if (!isBlank(givenName) || !isBlank(middleName)) {
+                    ArrayNode given = name.putArray("given");
+                    if (!isBlank(givenName)) {
+                        given.add(givenName);
+                    }
+                    if (!isBlank(middleName)) {
+                        given.add(middleName);
+                    }
+                }
+            }
+            String birthTimestamp = message.get("PID.7.1");
+            if (!isBlank(birthTimestamp) && birthTimestamp.length() >= 8
+                && birthTimestamp.substring(0, 8).matches("\\d{8}")) {
+                try {
+                    patient.put("birthDate", Hl7DateTime.parseLocalDate(birthTimestamp.substring(0, 8)).toString());
+                } catch (DateTimeException e) {
+                    // birthDate is optional in FHIR: an invalid date is left out instead of failing the whole Bundle
+                }
+            }
+            String sex = message.get("PID.8.1");
+            if ("M".equals(sex)) {
+                patient.put("gender", "male");
+            } else if ("F".equals(sex)) {
+                patient.put("gender", "female");
+            } else if ("O".equals(sex)) {
+                patient.put("gender", "other");
+            } else if ("U".equals(sex)) {
+                patient.put("gender", "unknown");
             }
             if ("transaction".equalsIgnoreCase(bundle.get("type").asText())) {
                 ObjectNode req = patEntry.putObject("request");
@@ -184,7 +228,11 @@ public final class FhirMapToJsonTransformer {
                 ObjectNode codeObj = obs.putObject("code");
                 ArrayNode coding = codeObj.putArray("coding");
                 ObjectNode c = coding.addObject();
-                c.put("system", "urn:iso:std:iso:11073:10101");
+                String systemName = obx.getComponentValue(3, 3);
+                String codeSystem = isBlank(systemName) ? MDC_SYSTEM : codingSystem(systemName);
+                if (codeSystem != null) {
+                    c.put("system", codeSystem);
+                }
                 c.put("code", code);
                 if (display != null && !display.isEmpty()) {
                     c.put("display", display);
@@ -192,25 +240,7 @@ public final class FhirMapToJsonTransformer {
                 }
             }
 
-            // Value Quantity
-            String rawUnit = obx.getFieldValue(6);
-            String ucum = FhirUnits.toUcum(rawUnit);
-            String unit = ucum != null ? ucum : (rawUnit != null ? rawUnit : "");
-            ObjectNode vq = obs.putObject("valueQuantity");
-            try {
-                if (val.contains(".")) {
-                    vq.put("value", Double.parseDouble(val));
-                } else {
-                    vq.put("value", Long.parseLong(val));
-                }
-            } catch (NumberFormatException e) {
-                vq.put("value", val);
-            }
-            if (!unit.isEmpty()) {
-                vq.put("unit", unit);
-                vq.put("system", "http://unitsofmeasure.org");
-                vq.put("code", unit);
-            }
+            putObservationValue(obs, obx, val, valueType);
 
             // Effective Date Time
             String obsTime = obx.getFieldValue(14);
@@ -242,6 +272,103 @@ public final class FhirMapToJsonTransformer {
         }
 
         return bundle;
+    }
+
+    private void putObservationValue(ObjectNode obs, Hl7Segment obx, String val, String valueType) {
+        String type = isBlank(valueType) ? "" : valueType.trim().toUpperCase(Locale.ROOT);
+        if ("CNE".equals(type) || "CWE".equals(type) || "CE".equals(type) || "CF".equals(type)) {
+            putCodeableConcept(obs, obx);
+            return;
+        }
+        if ("ST".equals(type) || "TX".equals(type) || "FT".equals(type)) {
+            obs.put("valueString", val);
+            return;
+        }
+        String trimmed = val.trim();
+        Number number;
+        try {
+            number = trimmed.contains(".") ? (Number) Double.valueOf(trimmed) : (Number) Long.valueOf(trimmed);
+        } catch (NumberFormatException e) {
+            obs.put("valueString", val);
+            return;
+        }
+        ObjectNode vq = obs.putObject("valueQuantity");
+        if (number instanceof Double) {
+            vq.put("value", number.doubleValue());
+        } else {
+            vq.put("value", number.longValue());
+        }
+        putUnit(vq, obx);
+    }
+
+    private static void putUnit(ObjectNode vq, Hl7Segment obx) {
+        String componentOne = obx.getComponentValue(6, 1);
+        String componentTwo = obx.getComponentValue(6, 2);
+        String wholeField = obx.getFieldValue(6);
+        String ucum = FhirUnits.toUcum(componentOne);
+        if (ucum == null) {
+            ucum = FhirUnits.toUcum(componentTwo);
+        }
+        if (ucum == null) {
+            ucum = FhirUnits.toUcum(wholeField);
+        }
+        if (ucum != null) {
+            vq.put("unit", ucum);
+            vq.put("system", "http://unitsofmeasure.org");
+            vq.put("code", ucum);
+            return;
+        }
+        String unit = wholeField;
+        if (!isBlank(componentTwo)) {
+            unit = componentTwo;
+        } else if (!isBlank(componentOne)) {
+            unit = componentOne;
+        }
+        if (!isBlank(unit)) {
+            vq.put("unit", unit);
+        }
+    }
+
+    private static void putCodeableConcept(ObjectNode obs, Hl7Segment obx) {
+        String code = obx.getComponentValue(5, 1);
+        String display = obx.getComponentValue(5, 2);
+        String system = codingSystem(obx.getComponentValue(5, 3));
+        ObjectNode concept = obs.putObject("valueCodeableConcept");
+        ObjectNode coding = concept.putArray("coding").addObject();
+        if (system != null) {
+            coding.put("system", system);
+        }
+        if (!isBlank(code)) {
+            coding.put("code", code);
+        }
+        if (!isBlank(display)) {
+            coding.put("display", display);
+            concept.put("text", display);
+        }
+    }
+
+    private static String codingSystem(String hl7SystemName) {
+        if (isBlank(hl7SystemName)) {
+            return null;
+        }
+        String name = hl7SystemName.trim();
+        if ("MDC".equals(name)) {
+            return MDC_SYSTEM;
+        }
+        if ("LN".equals(name)) {
+            return "http://loinc.org";
+        }
+        if ("SCT".equals(name) || "SNM".equals(name)) {
+            return "http://snomed.info/sct";
+        }
+        if ("UCUM".equals(name)) {
+            return "http://unitsofmeasure.org";
+        }
+        return null;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 
     @SuppressWarnings("unchecked")

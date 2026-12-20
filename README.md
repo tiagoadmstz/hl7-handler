@@ -328,6 +328,13 @@ bundle.get("type");                           // "transaction"
 String jsonBundle = bundle.toPrettyJson();
 ```
 
+Regras de conversão:
+
+- **Paciente (`PID`)**: identificador com valor (`PID-3.1`), tipo (`PID-3.5`) e emissor (`PID-3.4`); nome com família (`PID-5.1`), nome (`PID-5.2`) e nome do meio (`PID-5.3`); `birthDate` a partir de `PID-7` (AAAAMMDD, omitido se inválido); `gender` a partir de `PID-8` (`M`, `F`, `O`, `U`).
+- **Valor (`OBX-2`)**: `NM` e `SN` viram `valueQuantity` (texto não numérico vira `valueString`); `CNE`, `CWE`, `CE` e `CF` viram `valueCodeableConcept`; `ST`, `TX` e `FT` viram `valueString`, com `\X0A\` convertido em quebra de linha.
+- **Unidade (`OBX-6`)**: componentes MDC convertidos para UCUM (ex.: `mm[Hg]`, `/min`, `%`, `1`); unidade desconhecida fica como texto, sem `system` nem `code`.
+- **Sistema de código (`OBX-3.3` e `OBX-5.3`)**: `MDC` vira IEEE 11073-10101, `LN` vira LOINC, `SCT`/`SNM` vira SNOMED CT e `UCUM` vira UCUM; nomes privados (ex.: `99FICT`, `L`) são omitidos, mantendo `code` e `display`.
+
 ---
 
 ## 📦 Estrutura do Repositório
