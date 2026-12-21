@@ -1,6 +1,7 @@
 package io.github.tiagoadmstz.hl7handler.mapping;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,9 @@ public final class Hl7MappingValidator {
             "(?i)[A-Z][A-Z0-9]{2}(\\[\\d+\\])?(([.-]\\d+)(\\[(\\*|\\d+)\\])?([.-]\\d+){0,2})?");
     private static final Pattern RELATIVE_COORDINATE = Pattern.compile("\\d+([.-]\\d+){0,2}");
     private static final Pattern LIST_SPEC = Pattern.compile("(?i)[A-Z][A-Z0-9]{2}(\\[\\*\\]|[.-]\\d+(\\[\\*\\])?)?");
+
+    private static final List<String> MASK_CONFLICTS = List.of("tipo", "type", "tipoPor", "typeBy",
+            "tipos", "types", "unidadePor", "unitBy");
 
     private Hl7MappingValidator() {}
 
@@ -104,6 +108,9 @@ public final class Hl7MappingValidator {
 
         if (kind == Hl7DirectiveKind.COORDINATE) {
             validateCoordinate(String.valueOf(coordinateOf(map)), path, inListItem);
+            if (Hl7InputMask.isMaskNode(map)) {
+                validateMasks(map, path);
+            }
             if (map.containsKey("fallback") || map.containsKey("padrao")) {
                 Object fallback = map.containsKey("fallback") ? map.get("fallback") : map.get("padrao");
                 if (fallback instanceof String && Hl7ToMapTransformer.HL7_COORDINATE_PATTERN.matcher((String) fallback).matches()) {
@@ -177,6 +184,18 @@ public final class Hl7MappingValidator {
                 throw new Hl7MappingException("'ajustarUnidade' must be true or false at '" + path + "'");
             }
         }
+    }
+
+    private static void validateMasks(Map<?, ?> map, String path) {
+        if (map.containsKey("mascaras") && map.containsKey("masks")) {
+            throw new Hl7MappingException("'mascaras' and 'masks' cannot be used together at '" + path + "'");
+        }
+        for (String conflict : MASK_CONFLICTS) {
+            if (map.containsKey(conflict)) {
+                throw new Hl7MappingException("'mascaras' cannot be used with '" + conflict + "' at '" + path + "'");
+            }
+        }
+        Hl7InputMask.parseAll(Hl7InputMask.masksOf(map), path);
     }
 
     private static Object directiveValue(Map<?, ?> map, String... keys) {
