@@ -344,6 +344,13 @@ public class Hl7ToMapTransformer {
                     raw = Hl7TemperatureConversion.adjustUnit(raw, componentSeparator(message), unit);
                 }
 
+                if (Hl7InputMask.isMaskNode(mapNode)) {
+                    if (raw == null || raw.isEmpty()) {
+                        return plainValue(raw);
+                    }
+                    return Hl7InputMask.apply(Hl7InputMask.parseAll(Hl7InputMask.masksOf(mapNode), hl7Path), raw);
+                }
+
                 Object value;
                 if (mapNode.containsKey("tipo") || mapNode.containsKey("type")) {
                     String typeName = String.valueOf(mapNode.containsKey("tipo") ? mapNode.get("tipo") : mapNode.get("type"));
