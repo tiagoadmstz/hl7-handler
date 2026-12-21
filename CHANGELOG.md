@@ -8,6 +8,7 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Não Lançado]
 
 ### Adicionado
+- Mapeamento v2: a diretiva `mascaras` (`masks`) separa um campo composto em partes nomeadas, como `{matricula:8}{vinculo:3}`. `{parte:N}` casa N dígitos e vira `Long`; `{parte:N:texto}` (ou `text`) casa N letras ou dígitos e fica como texto. O valor inteiro tem de casar; duas máscaras que podem aceitar o mesmo valor são erro de carga; sem casamento o resultado traz `mascara` nulo e o `original`, sem lançar exceção. Não combina com `tipo`, `tipoPor`, `tipos` nem `unidadePor` no mesmo nó
 - Suporte a HL7 FHIR (R4 e R5): ponto de entrada fluente `Hl7Handler.fhir()` nos três módulos sem dependência de HAPI FHIR (apenas Jackson e JDK)
 - `FhirProcessor` imutável e thread-safe, com `read(String)`, `read(InputStream)` e `readBytes(byte[])`
 - `FhirResource` sobre árvore JSON imutável com `resourceType()`, `id()`, `versionId()`, `version()` (R4/R5) e resolução de caminhos (`get(path)` e `getAll(path)`)

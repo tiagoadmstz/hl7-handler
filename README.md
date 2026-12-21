@@ -590,6 +590,40 @@ porVersao:
 - Um mapa só é lido como diretiva quando **todas** as suas chaves são da diretiva. Um grupo com outras chaves, como `exame: { valor: "OBX.5", unidade: "OBX.6" }`, continua sendo um grupo comum.
 - Tipos embutidos: `texto`, `numero`, `data`, `booleano` (e os nomes em inglês).
 
+##### Máscaras de entrada (`mascaras`)
+
+Um campo pode trazer um código composto, como a matrícula seguida do vínculo (`00032810009`). A diretiva `mascaras` (ou `masks`) separa esse valor em partes:
+
+```yaml
+profissional:
+  hl7: "16.1"
+  mascaras:                                                       # ou masks
+    - { nome: etiqueta-8-3, formato: "{matricula:8}{vinculo:3}" }   # ou name / format
+    - { nome: com-prefixo, formato: "T{matricula:7}" }
+```
+
+| Elemento do formato | Significado | Saída |
+|---|---|---|
+| `{parte:N}` | exatamente N dígitos (N de 1 a 18) | `Long` (zeros à esquerda somem) |
+| `{parte:N:texto}` (ou `text`) | exatamente N letras ou dígitos ([A-Za-z0-9]) | `String`, sem alteração |
+| qualquer outro caractere | literal, tem de ser igual ao recebido | não gera parte |
+
+Os nomes das partes seguem `[A-Za-z_][A-Za-z0-9_-]*`. O resultado é um mapa com as partes na ordem do formato, depois `mascara` e `original`:
+
+```
+00032810009  ->  {matricula=32810, vinculo=9, mascara="etiqueta-8-3", original="00032810009"}
+237273       ->  {mascara=null, original="237273"}     (nenhuma máscara casou)
+```
+
+- **Valor inteiro:** a máscara casa com o valor todo, nunca com um pedaço dele.
+- **Ambiguidade é erro de carga:** duas máscaras do mesmo nó que podem aceitar o mesmo valor (mesmo tamanho e cada posição compatível) são rejeitadas. `{a:8}{b:3}` e `{c:9}{d:2}` são ambíguas; `T{m:7}` e `X{m:7}` não são.
+- **Sem casamento não lança exceção:** `mascara` vem `null` e `original` traz o valor recebido.
+- **Campo vazio:** segue o tratamento comum, `null` (ou `""` com `keepEmptyStrings`).
+- **Nomes reservados:** `mascara` e `original` não podem ser nome de parte.
+- **Combinações:** `mascaras` não combina com `tipo`/`type`, `tipoPor`/`typeBy`, `tipos`/`types` nem `unidadePor`/`unitBy` no mesmo nó. Combina com `fallback`/`padrao`, que é resolvido antes.
+- **`porVersao`:** uma sobreposição que define `mascaras` substitui a lista inteira.
+- **Erros de carga** (`Hl7MappingException` com o caminho YAML): lista vazia ou que não é lista, entrada sem `nome`/`formato`, chave desconhecida, nome de máscara repetido, parte repetida, tamanho fora de 1 a 18, `{` sem fechar, `}` solto, `{...}` malformado e formato sem nenhuma parte.
+
 ##### Tipo pelo OBX-2 e temperatura
 
 Um OBX pode trazer valor numérico (`NM`), codificado (`CNE`, `CWE`) ou texto (`ST`). Com `tipo: numero` fixo, um único valor que não é número derruba o `toMap()`. O `tipoPor` escolhe a conversão pelo campo de tipo do próprio item:
