@@ -335,6 +335,54 @@ Regras de conversão:
 - **Unidade (`OBX-6`)**: componentes MDC convertidos para UCUM (ex.: `mm[Hg]`, `/min`, `%`, `1`); unidade desconhecida fica como texto, sem `system` nem `code`.
 - **Sistema de código (`OBX-3.3` e `OBX-5.3`)**: `MDC` vira IEEE 11073-10101, `LN` vira LOINC, `SCT`/`SNM` vira SNOMED CT e `UCUM` vira UCUM; nomes privados (ex.: `99FICT`, `L`) são omitidos, mantendo `code` e `display`.
 
+### Montagem de recursos e Bundles (saída)
+
+Na saída (`buildWriter().write(...)`), a `montagem` gera um recurso ou um Bundle a partir de um `Map` ou de um VO:
+
+- **Regra simples**: `"$.chave"` lê a raiz do dado; `"$.a.b.c"` e `"$.lista[0].x"` leem caminhos aninhados e índices de listas; `"@.a.b"` lê o item atual de uma lista (só dentro de `lista`); um literal ou `{ valor: ... }` grava o valor fixo. `{ de: ..., fallback: ..., padrao: ..., tipo: ... }` continua valendo. Caminho ausente vira `null`, e o elemento não é gravado.
+- **Bloco de elementos**: quando a chave de `montagem` tem uma **lista YAML**, cada elemento da lista é um bloco que gera 0 a N elementos, acrescentados na ordem ao array FHIR daquela chave:
+  - `item`: mapa de regras relativo ao elemento gerado (obrigatório);
+  - `lista` (alias `list`): um elemento por item da lista apontada por `$.x`; lista vazia ou ausente não gera nada;
+  - `se` (alias `if`): gera o bloco só se o caminho existir e não for vazio (`null`, texto vazio, lista ou mapa vazio). Dentro de `lista` pode usar `@.`, avaliado por item;
+  - um elemento sem nenhum valor preenchido não é adicionado.
+- **Referências (`urn`)**: `{ urn: nome }` devolve `urn:uuid:<id>`, o mesmo id para o mesmo nome em toda a gravação; `{ urn: "@nome" }` tem um id por item da lista. Os ids são criados na primeira utilização, então uma referência pode aparecer antes do bloco que a declara.
+
+```yaml
+familia: fhir
+recurso: Bundle
+montagem:
+  type: { valor: transaction }
+  entry:
+    - item:                                   # bloco único
+        fullUrl: { urn: paciente }
+        resource.resourceType: { valor: Patient }
+        resource.identifier[0].value: "$.paciente.prontuario"
+    - lista: "$.sinais"                       # um elemento por sinal
+      item:
+        fullUrl: { urn: "@sinal" }
+        resource.resourceType: { valor: Observation }
+        resource.code.coding[0].code: "@.codigo"
+        resource.valueQuantity.value: { de: "@.valor", tipo: numero }
+        resource.subject.reference: { urn: paciente }
+    - se: "$.equipamento.id"                  # bloco opcional
+      item:
+        fullUrl: { urn: equipamento }
+        resource.resourceType: { valor: Device }
+        resource.identifier[0].value: "$.equipamento.id"
+```
+
+```java
+AtomicInteger sequencia = new AtomicInteger();
+FhirWriter writer = Hl7Handler.fhir()
+    .withMapping(yaml)
+    .idGenerator(() -> "id-" + sequencia.incrementAndGet()) // padrão: UUID aleatório
+    .buildWriter();
+
+String bundle = writer.write(dados); // Map ou VO
+```
+
+O mapeamento é validado no carregamento (`buildWriter()`), e erro de carga é lançado como `Hl7MappingException` com o caminho YAML, por exemplo `montagem.entry[1]`. São erros: bloco sem `item`; `item` que não é mapa; `lista` ou `se` com caminho que não começa por `$.` (ou `@.` no `se`); chave desconhecida no bloco (válidas: `item`, `lista`, `list`, `se`, `if`); `@.` ou `urn: "@..."` fora de `lista`; `urn` vazio; lista de blocos aninhada dentro de `item`. Montagens planas que já existiam continuam carregando sem mudança.
+
 ---
 
 ## 📦 Estrutura do Repositório

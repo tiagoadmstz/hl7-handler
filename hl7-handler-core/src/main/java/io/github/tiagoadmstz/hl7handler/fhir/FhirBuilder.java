@@ -4,6 +4,7 @@ import io.github.tiagoadmstz.hl7handler.binding.Hl7JsonBinder;
 import io.github.tiagoadmstz.hl7handler.fhir.mapping.FhirToMapTransformer;
 import io.github.tiagoadmstz.hl7handler.fhir.parser.FhirParser;
 import io.github.tiagoadmstz.hl7handler.fhir.writer.FhirMapToJsonTransformer;
+import io.github.tiagoadmstz.hl7handler.fhir.writer.FhirMontagemValidator;
 import io.github.tiagoadmstz.hl7handler.fhir.writer.FhirWriter;
 import io.github.tiagoadmstz.hl7handler.mapping.Hl7MappingException;
 import io.github.tiagoadmstz.hl7handler.mapping.Hl7TypeConverter;
@@ -21,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Fluent builder for {@link FhirProcessor}, obtained from {@code Hl7Handler.fhir()}.
@@ -35,6 +37,7 @@ public final class FhirBuilder {
     private boolean keepEmptyStrings;
     private boolean indent = true;
     private FhirVersion defaultVersion = FhirVersion.UNKNOWN;
+    private Supplier<String> idGenerator;
     private final Map<String, Hl7TypeConverter> converters = new LinkedHashMap<>();
 
     public FhirBuilder indent(boolean indent) {
@@ -79,6 +82,14 @@ public final class FhirBuilder {
         return this;
     }
 
+    /**
+     * Sets the generator of the ids used in {@code urn:uuid:} references; {@code null} keeps random UUIDs.
+     */
+    public FhirBuilder idGenerator(Supplier<String> idGenerator) {
+        this.idGenerator = idGenerator;
+        return this;
+    }
+
     public FhirBuilder converter(String name, Hl7TypeConverter converter) {
         if (name != null && converter != null) {
             converters.put(name.toLowerCase(), converter);
@@ -110,11 +121,14 @@ public final class FhirBuilder {
 
     public FhirWriter buildWriter() {
         Map<String, Object> loadedMapping = loadMapping();
+        if (loadedMapping != null) {
+            FhirMontagemValidator.validate(loadedMapping);
+        }
         JsonMapper jsonMapper = JsonMapper.builder().build();
         FhirVersion resolved = (defaultVersion != null && defaultVersion != FhirVersion.UNKNOWN)
             ? defaultVersion
             : FhirVersion.R4;
-        FhirMapToJsonTransformer transformer = new FhirMapToJsonTransformer(jsonMapper, resolved);
+        FhirMapToJsonTransformer transformer = new FhirMapToJsonTransformer(jsonMapper, resolved, idGenerator);
         Hl7JsonBinder jsonBinder = new Hl7JsonBinder(jsonMapper);
 
         return new FhirWriter(transformer, loadedMapping, indent, jsonMapper, jsonBinder, resolved);
