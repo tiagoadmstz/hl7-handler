@@ -19,7 +19,8 @@ enum Hl7DirectiveKind {
     COORDINATE,
     GROUP;
 
-    private static final Set<String> LIST_KEYS = keySet("lista", "list", "item");
+    private static final Set<String> LIST_KEYS = keySet("lista", "list", "item", "onde", "where", "exceto", "except",
+            "unicoPor", "uniqueBy", "preferir", "prefer");
     private static final Set<String> CONSTANT_KEYS = keySet("valor", "value", "tipo", "type");
     private static final Set<String> COORDINATE_KEYS = keySet("hl7", "path", "campo", "fallback", "padrao", "tipo", "type",
             "tipoPor", "typeBy", "tipos", "types", "unidadePor", "unitBy", "ajustarUnidade", "adjustUnit",

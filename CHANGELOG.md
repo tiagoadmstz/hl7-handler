@@ -8,6 +8,7 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
 ## [Não Lançado]
 
 ### Adicionado
+- Mapeamento v2: a diretiva `lista` aceita `onde`/`where` (mantém os itens que casam com os padrões), `exceto`/`except` (descarta os que casam), `unicoPor`/`uniqueBy` (agrupa itens com a mesma chave) e `preferir`/`prefer` (escolhe o vencedor de cada chave pelo padrão que vem primeiro na lista), usados em listas de segmentos (`OBX[*]`) e de repetições de campo (`PID.13[*]`)
 - Mapeamento v2: a diretiva `mascaras` (`masks`) separa um campo composto em partes nomeadas, como `{matricula:8}{vinculo:3}`. `{parte:N}` casa N dígitos e vira `Long`; `{parte:N:texto}` (ou `text`) casa N letras ou dígitos e fica como texto. O valor inteiro tem de casar; duas máscaras que podem aceitar o mesmo valor são erro de carga; sem casamento o resultado traz `mascara` nulo e o `original`, sem lançar exceção. Não combina com `tipo`, `tipoPor`, `tipos` nem `unidadePor` no mesmo nó
 - Suporte a HL7 FHIR (R4 e R5): ponto de entrada fluente `Hl7Handler.fhir()` nos três módulos sem dependência de HAPI FHIR (apenas Jackson e JDK)
 - `FhirProcessor` imutável e thread-safe, com `read(String)`, `read(InputStream)` e `readBytes(byte[])`

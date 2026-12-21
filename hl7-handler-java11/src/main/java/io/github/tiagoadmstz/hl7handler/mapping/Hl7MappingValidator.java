@@ -90,6 +90,9 @@ public final class Hl7MappingValidator {
         if (kind == Hl7DirectiveKind.LIST) {
             Object spec = map.containsKey("lista") ? map.get("lista") : map.get("list");
             validateListSpec(String.valueOf(spec).trim(), path);
+            for (String coordinate : Hl7ListSelector.parse(map, path).coordinates()) {
+                validateCoordinate(coordinate, path, true);
+            }
             Object item = map.get("item");
             if (item instanceof Map<?, ?>) {
                 validateTemplate((Map<?, ?>) item, path + ".item", converters, true);
