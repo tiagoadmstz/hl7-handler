@@ -309,7 +309,8 @@ public class Hl7ToMapTransformer {
                 Object listSpecObj = mapNode.containsKey("lista") ? mapNode.get("lista") : mapNode.get("list");
                 String listSpec = String.valueOf(listSpecObj);
                 Object itemTemplate = mapNode.get("item");
-                return processList(message, contextSeg, listSpec, itemTemplate, unit);
+                Hl7ListSelector selector = Hl7ListSelector.parse(mapNode, listSpec);
+                return processList(message, contextSeg, listSpec, itemTemplate, unit, selector);
             }
 
             // 2. Constant value directive (valor / value)
@@ -388,7 +389,8 @@ public class Hl7ToMapTransformer {
     }
 
     @SuppressWarnings("unchecked")
-    private Object processList(Hl7Message message, Hl7Segment contextSeg, String listSpec, Object itemTemplate, Hl7TemperatureUnit unit) {
+    private Object processList(Hl7Message message, Hl7Segment contextSeg, String listSpec, Object itemTemplate, Hl7TemperatureUnit unit,
+            Hl7ListSelector selector) {
         if (listSpec == null || listSpec.trim().isEmpty()) {
             return new ArrayList<>();
         }
@@ -401,9 +403,12 @@ public class Hl7ToMapTransformer {
             // Segment repetition
             String segName = clean.replace("[*]", "").replace("[", "").replace("]", "").trim();
             List<Hl7Segment> segments = message.getSegments(segName);
-            List<Object> resultList = new ArrayList<>(segments.size());
+            List<Integer> selected = selector.select(segments.size(),
+                    (index, coordinate) -> resolveHl7Path(message, segments.get(index), 0, 0, coordinate));
+            List<Object> resultList = new ArrayList<>(selected.size());
 
-            for (Hl7Segment seg : segments) {
+            for (int index : selected) {
+                Hl7Segment seg = segments.get(index);
                 if (itemTemplate instanceof Map<?, ?>) {
                     resultList.add(processTemplateMap(message, seg, 0, 0, (Map<String, Object>) itemTemplate, unit));
                 } else if (itemTemplate != null) {
@@ -433,9 +438,12 @@ public class Hl7ToMapTransformer {
 
             Hl7Field field = seg.getField(fieldIndex);
             List<List<Hl7Component>> repetitions = field.getRepetitions();
-            List<Object> resultList = new ArrayList<>(repetitions.size());
+            List<Integer> selected = selector.select(repetitions.size(),
+                    (index, coordinate) -> resolveHl7Path(message, seg, fieldIndex, index + 1, coordinate));
+            List<Object> resultList = new ArrayList<>(selected.size());
 
-            for (int r = 1; r <= repetitions.size(); r++) {
+            for (int index : selected) {
+                int r = index + 1;
                 if (itemTemplate instanceof Map<?, ?>) {
                     resultList.add(processTemplateMap(message, seg, fieldIndex, r, (Map<String, Object>) itemTemplate, unit));
                 } else if (itemTemplate != null) {
