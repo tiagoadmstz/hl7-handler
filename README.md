@@ -624,6 +624,34 @@ Os nomes das partes seguem `[A-Za-z_][A-Za-z0-9_-]*`. O resultado é um mapa com
 - **`porVersao`:** uma sobreposição que define `mascaras` substitui a lista inteira.
 - **Erros de carga** (`Hl7MappingException` com o caminho YAML): lista vazia ou que não é lista, entrada sem `nome`/`formato`, chave desconhecida, nome de máscara repetido, parte repetida, tamanho fora de 1 a 18, `{` sem fechar, `}` solto, `{...}` malformado e formato sem nenhuma parte.
 
+##### Filtro e prioridade em listas (`onde`, `exceto`, `unicoPor`, `preferir`)
+
+Em uma lista (`lista` + `item`), as diretivas abaixo escolhem quais itens entram no resultado. Em mensagens de alguns monitores multiparamétricos o mesmo sinal aparece em mais de um bloco do OBX-4 (ex.: frequência cardíaca no `1.3.1` e de novo no `1.33.1`); `unicoPor` com `preferir` deixa um só, o do bloco de maior prioridade.
+
+```yaml
+sinais:
+  lista: "OBX[*]"
+  exceto: { "4": "1.33.*" }           # alias except
+  unicoPor: "3.1"                     # alias uniqueBy
+  preferir:                           # alias prefer
+    "4": ["1.1.*", "1.2.*", "1.3.*", "1.43.*"]
+  item: { codigo: "3.1", valor: "5" }
+escore:
+  lista: "OBX[*]"
+  onde: { "4": "1.33.*" }             # alias where
+  item: { codigo: "3.1", valor: "5" }
+```
+
+- **Coordenadas relativas:** as chaves de `onde`/`exceto` e os valores de `unicoPor`/`preferir` são resolvidos como as coordenadas do `item` (ex.: `"4"`, `"3.1"`).
+- **Padrão:** `*` casa qualquer sequência (inclusive vazia); os demais caracteres são literais e o valor inteiro tem de casar. Lista de padrões é OU; várias coordenadas no mesmo mapa são E. Valor ausente conta como vazio.
+- **`onde`** mantém os itens que casam; **`exceto`** descarta os que casam. Podem vir juntos.
+- **`unicoPor`** agrupa os itens com a mesma chave em um só. Item com chave vazia nunca é descartado.
+- **`preferir`** exige `unicoPor` e um único campo. Entre os itens de mesma chave vence o que casa com o padrão que vem primeiro na lista; quem não casa com nenhum fica por último; empate fica o primeiro da mensagem. Sem `preferir`, vence o primeiro da mensagem.
+- **Ordem:** o resultado segue a posição original de cada item que sobrou. O `item` só é avaliado nos itens mantidos.
+- **Repetições de campo:** funciona também com `PID.13[*]`.
+- **`porVersao`:** a sobreposição mescla os mapas por chave, como nas demais diretivas, então um `exceto` de `porVersao` acrescenta ou troca só as coordenadas que ele define.
+- **Erros de carga** (`Hl7MappingException` com o caminho YAML): condição que não é mapa ou vazia, padrão vazio ou que não é texto, coordenada inválida, `preferir` sem `unicoPor`, `preferir` com zero ou mais de uma coordenada, e chave usada junto com o alias (`onde` e `where`).
+
 ##### Tipo pelo OBX-2 e temperatura
 
 Um OBX pode trazer valor numérico (`NM`), codificado (`CNE`, `CWE`) ou texto (`ST`). Com `tipo: numero` fixo, um único valor que não é número derruba o `toMap()`. O `tipoPor` escolhe a conversão pelo campo de tipo do próprio item:
