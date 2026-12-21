@@ -6,7 +6,6 @@ import io.github.tiagoadmstz.hl7handler.mapping.Hl7MappingException;
 import io.github.tiagoadmstz.hl7handler.model.Hl7DateTime;
 import io.github.tiagoadmstz.hl7handler.model.Hl7Message;
 import io.github.tiagoadmstz.hl7handler.model.Hl7Segment;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -20,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,13 +30,30 @@ public final class FhirMapToJsonTransformer {
 
     private static final Pattern PATH_INDEX_PATTERN = Pattern.compile("^(.*?)\\[(\\d+)\\]$");
     private static final String MDC_SYSTEM = "urn:iso:std:iso:11073:10101";
+    private static final String URN_PREFIX = "urn:uuid:";
+    private static final String DATA_PREFIX = "$.";
+    private static final String ITEM_PREFIX = "@.";
+    private static final String URN_ITEM_PREFIX = "@";
+    private static final String KEY_ITEM = "item";
+    private static final String KEY_LIST = "lista";
+    private static final String KEY_LIST_ALIAS = "list";
+    private static final String KEY_IF = "se";
+    private static final String KEY_IF_ALIAS = "if";
+    private static final String KEY_URN = "urn";
+    private static final String MSG_URN_OUTSIDE_LIST = "'urn' with '@' used outside a 'lista' block";
 
     private final JsonMapper jsonMapper;
     private final FhirVersion version;
+    private final Supplier<String> idGenerator;
 
     public FhirMapToJsonTransformer(JsonMapper jsonMapper, FhirVersion version) {
+        this(jsonMapper, version, null);
+    }
+
+    public FhirMapToJsonTransformer(JsonMapper jsonMapper, FhirVersion version, Supplier<String> idGenerator) {
         this.jsonMapper = jsonMapper != null ? jsonMapper : JsonMapper.builder().build();
         this.version = version != null ? version : FhirVersion.R4;
+        this.idGenerator = idGenerator != null ? idGenerator : () -> UUID.randomUUID().toString();
     }
 
     public ObjectNode transform(Map<String, Object> data, Map<String, Object> mappingConfig) {
@@ -48,13 +65,7 @@ public final class FhirMapToJsonTransformer {
         if (resourceType != null) {
             root.put("resourceType", resourceType);
         }
-        Map<String, Object> montagem = extractMontagem(mappingConfig);
-        for (Map.Entry<String, Object> entry : montagem.entrySet()) {
-            Object value = resolveValue(entry.getValue(), data, null, null);
-            if (value != null) {
-                setPathValue(root, entry.getKey(), value);
-            }
-        }
+        writeMontagem(root, extractMontagem(mappingConfig), FhirWriteContext.of(data, null, null, idGenerator));
         return root;
     }
 
@@ -71,14 +82,22 @@ public final class FhirMapToJsonTransformer {
         if (resourceType != null) {
             root.put("resourceType", resourceType);
         }
-        Map<String, Object> montagem = extractMontagem(mappingConfig);
+        writeMontagem(root, extractMontagem(mappingConfig),
+            FhirWriteContext.of(Collections.emptyMap(), message, null, idGenerator));
+        return root;
+    }
+
+    private void writeMontagem(ObjectNode target, Map<String, Object> montagem, FhirWriteContext context) {
         for (Map.Entry<String, Object> entry : montagem.entrySet()) {
-            Object value = resolveValue(entry.getValue(), Collections.emptyMap(), message, null);
+            if (entry.getValue() instanceof List<?>) {
+                writeBlockList(target, entry.getKey(), (List<?>) entry.getValue(), context);
+                continue;
+            }
+            Object value = resolveRule(entry.getValue(), context);
             if (value != null) {
-                setPathValue(root, entry.getKey(), value);
+                setPathValue(target, entry.getKey(), value);
             }
         }
-        return root;
     }
 
     private ObjectNode buildBundleFromV2(Hl7Message message, Map<String, Object> mappingConfig) {
@@ -283,8 +302,13 @@ public final class FhirMapToJsonTransformer {
             }
 
             // Custom montagem overlays per OBX if defined
+            // Block lists and urn rules are not supported in the v2 overlays: they are skipped here
+            FhirWriteContext overlayContext = FhirWriteContext.of(Collections.emptyMap(), message, obx, idGenerator);
             for (Map.Entry<String, Object> entry : montagem.entrySet()) {
-                Object customVal = resolveValue(entry.getValue(), Collections.emptyMap(), message, obx);
+                if (entry.getValue() instanceof List<?> || isUrnRule(entry.getValue())) {
+                    continue;
+                }
+                Object customVal = resolveRule(entry.getValue(), overlayContext);
                 if (customVal != null) {
                     setPathValue(obs, entry.getKey(), customVal);
                 }
@@ -428,19 +452,25 @@ public final class FhirMapToJsonTransformer {
         return base;
     }
 
-    private Object resolveValue(Object rule, Map<String, Object> data, Hl7Message message, Hl7Segment segment) {
+    private Object resolveRule(Object rule, FhirWriteContext context) {
         if (rule instanceof String) {
             String str = (String) rule;
-            if (str.startsWith("$.")) {
-                return data.get(str.substring(2));
+            if (str.startsWith(DATA_PREFIX)) {
+                return lookupPath(context.data(), str.substring(DATA_PREFIX.length()));
+            }
+            if (str.startsWith(ITEM_PREFIX)) {
+                return lookupPath(context.item(), str.substring(ITEM_PREFIX.length()));
             }
             if (str.startsWith("v2:")) {
-                return resolveV2Coordinate(str.substring(3), message, segment);
+                return resolveV2Coordinate(str.substring(3), context.message(), context.segment());
             }
             return str;
         }
         if (rule instanceof Map<?, ?>) {
             Map<?, ?> map = (Map<?, ?>) rule;
+            if (map.containsKey(KEY_URN)) {
+                return resolveUrn(String.valueOf(map.get(KEY_URN)), context);
+            }
             if (map.containsKey("valor")) {
                 return map.get("valor");
             }
@@ -451,10 +481,10 @@ public final class FhirMapToJsonTransformer {
             String tipo = extractString(map, "tipo", "type");
             Object val = null;
             if (de != null) {
-                val = resolveValue(de, data, message, segment);
+                val = resolveRule(de, context);
             }
             if (val == null && map.containsKey("fallback")) {
-                val = resolveValue(map.get("fallback"), data, message, segment);
+                val = resolveRule(map.get("fallback"), context);
             }
             if (val == null && map.containsKey("padrao")) {
                 val = map.get("padrao");
@@ -462,6 +492,143 @@ public final class FhirMapToJsonTransformer {
             return applyType(val, tipo);
         }
         return rule;
+    }
+
+    private String resolveUrn(String reference, FhirWriteContext context) {
+        boolean itemScoped = reference.startsWith(URN_ITEM_PREFIX);
+        String name = itemScoped ? reference.substring(URN_ITEM_PREFIX.length()) : reference;
+        Map<String, String> ids = itemScoped ? context.itemUrns() : context.rootUrns();
+        if (ids == null) {
+            throw new Hl7MappingException(MSG_URN_OUTSIDE_LIST);
+        }
+        return ids.computeIfAbsent(name, key -> URN_PREFIX + context.nextId());
+    }
+
+    private static boolean isUrnRule(Object rule) {
+        return rule instanceof Map<?, ?> && ((Map<?, ?>) rule).containsKey(KEY_URN);
+    }
+
+    private static Object lookupPath(Object start, String path) {
+        if (path.isEmpty()) {
+            return null;
+        }
+        // A key that literally contains dots was read whole before nested paths existed, so it still wins
+        if (start instanceof Map<?, ?> && ((Map<?, ?>) start).containsKey(path)) {
+            return ((Map<?, ?>) start).get(path);
+        }
+        Object current = start;
+        for (String token : path.split("\\.")) {
+            Matcher matcher = PATH_INDEX_PATTERN.matcher(token);
+            boolean indexed = matcher.matches();
+            String name = indexed ? matcher.group(1) : token;
+            if (!name.isEmpty()) {
+                current = childOf(current, name);
+            }
+            if (indexed) {
+                current = elementOf(current, Integer.parseInt(matcher.group(2)));
+            }
+            if (current == null) {
+                return null;
+            }
+        }
+        return current;
+    }
+
+    private static Object childOf(Object current, String name) {
+        if (current instanceof Map<?, ?>) {
+            return ((Map<?, ?>) current).get(name);
+        }
+        return null;
+    }
+
+    private static Object elementOf(Object current, int index) {
+        if (current instanceof List<?>) {
+            List<?> list = (List<?>) current;
+            return index < list.size() ? list.get(index) : null;
+        }
+        return null;
+    }
+
+    private void writeBlockList(ObjectNode target, String path, List<?> blocks, FhirWriteContext context) {
+        List<ObjectNode> elements = new ArrayList<>();
+        for (Object block : blocks) {
+            collectBlock((Map<?, ?>) block, context, elements);
+        }
+        if (elements.isEmpty()) {
+            return;
+        }
+        ArrayNode array = arrayAt(target, path);
+        for (ObjectNode element : elements) {
+            array.add(element);
+        }
+    }
+
+    private void collectBlock(Map<?, ?> block, FhirWriteContext context, List<ObjectNode> elements) {
+        Object condition = blockValue(block, KEY_IF, KEY_IF_ALIAS);
+        Object list = blockValue(block, KEY_LIST, KEY_LIST_ALIAS);
+        Map<?, ?> item = (Map<?, ?>) block.get(KEY_ITEM);
+        if (list == null) {
+            if (passesCondition(condition, context)) {
+                addElement(elements, item, context);
+            }
+            return;
+        }
+        for (Object element : listItems(resolveRule(list, context))) {
+            FhirWriteContext itemContext = context.forItem(element);
+            if (passesCondition(condition, itemContext)) {
+                addElement(elements, item, itemContext);
+            }
+        }
+    }
+
+    private void addElement(List<ObjectNode> elements, Map<?, ?> item, FhirWriteContext context) {
+        ObjectNode element = jsonMapper.createObjectNode();
+        for (Map.Entry<?, ?> entry : item.entrySet()) {
+            Object value = resolveRule(entry.getValue(), context);
+            if (value != null) {
+                setPathValue(element, String.valueOf(entry.getKey()), value);
+            }
+        }
+        if (element.size() > 0) {
+            elements.add(element);
+        }
+    }
+
+    private boolean passesCondition(Object condition, FhirWriteContext context) {
+        if (condition == null) {
+            return true;
+        }
+        return !isEmptyValue(resolveRule(condition, context));
+    }
+
+    private static List<?> listItems(Object value) {
+        if (value instanceof List<?>) {
+            return (List<?>) value;
+        }
+        if (value instanceof Map<?, ?>) {
+            return Collections.singletonList(value);
+        }
+        return Collections.emptyList();
+    }
+
+    private static boolean isEmptyValue(Object value) {
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof String) {
+            return ((String) value).isEmpty();
+        }
+        if (value instanceof List<?>) {
+            return ((List<?>) value).isEmpty();
+        }
+        if (value instanceof Map<?, ?>) {
+            return ((Map<?, ?>) value).isEmpty();
+        }
+        return false;
+    }
+
+    private static Object blockValue(Map<?, ?> block, String key, String alias) {
+        return block.containsKey(key) ? block.get(key) : block.get(alias);
     }
 
     private Object resolveV2Coordinate(String coordinate, Hl7Message message, Hl7Segment segment) {
@@ -521,46 +688,56 @@ public final class FhirMapToJsonTransformer {
 
     private void setPathValue(ObjectNode root, String path, Object value) {
         String[] parts = path.split("\\.");
-        JsonNode current = root;
-
-        for (int i = 0; i < parts.length - 1; i++) {
-            String part = parts[i];
-            Matcher matcher = PATH_INDEX_PATTERN.matcher(part);
-            if (matcher.matches()) {
-                String field = matcher.group(1);
-                int idx = Integer.parseInt(matcher.group(2));
-                ObjectNode objNode = (ObjectNode) current;
-                ArrayNode array = objNode.has(field) && objNode.get(field).isArray()
-                    ? (ArrayNode) objNode.get(field)
-                    : objNode.putArray(field);
-                while (array.size() <= idx) {
-                    array.addObject();
-                }
-                current = array.get(idx);
-            } else {
-                ObjectNode objNode = (ObjectNode) current;
-                current = objNode.has(part) && objNode.get(part).isObject()
-                    ? objNode.get(part)
-                    : objNode.putObject(part);
-            }
-        }
-
+        ObjectNode owner = descend(root, parts);
         String lastPart = parts[parts.length - 1];
         Matcher matcher = PATH_INDEX_PATTERN.matcher(lastPart);
         if (matcher.matches()) {
-            String field = matcher.group(1);
+            ArrayNode array = arrayField(owner, matcher.group(1));
             int idx = Integer.parseInt(matcher.group(2));
-            ObjectNode objNode = (ObjectNode) current;
-            ArrayNode array = objNode.has(field) && objNode.get(field).isArray()
-                ? (ArrayNode) objNode.get(field)
-                : objNode.putArray(field);
             while (array.size() <= idx) {
                 array.addObject();
             }
             setLeafValue((ObjectNode) array.get(idx), "", value);
         } else {
-            setLeafValue((ObjectNode) current, lastPart, value);
+            setLeafValue(owner, lastPart, value);
         }
+    }
+
+    private ArrayNode arrayAt(ObjectNode root, String path) {
+        String[] parts = path.split("\\.");
+        return arrayField(descend(root, parts), parts[parts.length - 1]);
+    }
+
+    private ObjectNode descend(ObjectNode root, String[] parts) {
+        ObjectNode current = root;
+        for (int i = 0; i < parts.length - 1; i++) {
+            Matcher matcher = PATH_INDEX_PATTERN.matcher(parts[i]);
+            if (matcher.matches()) {
+                ArrayNode array = arrayField(current, matcher.group(1));
+                int idx = Integer.parseInt(matcher.group(2));
+                while (array.size() <= idx) {
+                    array.addObject();
+                }
+                current = (ObjectNode) array.get(idx);
+            } else {
+                current = objectField(current, parts[i]);
+            }
+        }
+        return current;
+    }
+
+    private static ArrayNode arrayField(ObjectNode owner, String name) {
+        if (owner.has(name) && owner.get(name).isArray()) {
+            return (ArrayNode) owner.get(name);
+        }
+        return owner.putArray(name);
+    }
+
+    private static ObjectNode objectField(ObjectNode owner, String name) {
+        if (owner.has(name) && owner.get(name).isObject()) {
+            return (ObjectNode) owner.get(name);
+        }
+        return owner.putObject(name);
     }
 
     private void setLeafValue(ObjectNode target, String fieldName, Object value) {
