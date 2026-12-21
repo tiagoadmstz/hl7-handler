@@ -115,4 +115,67 @@ class FhirV2MonitorConversionTest {
         assertThat(bundle.get("entry[2].resource.valueQuantity.system")).isEmpty();
         assertThat(bundle.get("entry[2].resource.valueQuantity.code")).isEmpty();
     }
+
+    @Test
+    @DisplayName("Deve mapear o OBX-4 para Observation.identifier")
+    void shouldMapObxSubIdToObservationIdentifier() {
+        String v2 = "MSH|^~\\&|MON|ICU|||20261119100000||ORU^R01|1|P|2.6\r"
+            + "PID|||123^^^HOSP_FICT^PI||SOBRENOME^NOME||19800201|F\r"
+            + "OBX|1|NM|150456^MDC_PULS_OXIM_SAT_O2^MDC|1.3.1.149530|98|262688^MDC_DIM_PERCENT^MDC|||||R\r";
+
+        FhirResource bundle = convert(v2);
+
+        assertThat(bundle.get("entry[2].resource.identifier[0].value")).isEqualTo("1.3.1.149530");
+    }
+
+    @Test
+    @DisplayName("Deve omitir Observation.identifier quando o OBX-4 está vazio")
+    void shouldOmitObservationIdentifierWhenObxSubIdIsEmpty() {
+        String v2 = "MSH|^~\\&|MON|ICU|||20261119100000||ORU^R01|1|P|2.6\r"
+            + "PID|||123^^^HOSP_FICT^PI||SOBRENOME^NOME||19800201|F\r"
+            + "OBX|1|NM|150456^MDC_PULS_OXIM_SAT_O2^MDC||98|262688^MDC_DIM_PERCENT^MDC|||||R\r";
+
+        FhirResource bundle = convert(v2);
+
+        assertThat(bundle.get("entry[2].resource.identifier")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Deve mapear o OBX-16 apenas com o id como performer Practitioner sem display")
+    void shouldMapObxResponsibleObserverIdAsPractitionerPerformerWithoutDisplay() {
+        String v2 = "MSH|^~\\&|MON|ICU|||20261119100000||ORU^R01|1|P|2.6\r"
+            + "PID|||123^^^HOSP_FICT^PI||SOBRENOME^NOME||19800201|F\r"
+            + "OBX|1|NM|150456^MDC_PULS_OXIM_SAT_O2^MDC||98|262688^MDC_DIM_PERCENT^MDC|||||R|||||00032810009\r";
+
+        FhirResource bundle = convert(v2);
+
+        assertThat(bundle.get("entry[2].resource.performer[0].type")).isEqualTo("Practitioner");
+        assertThat(bundle.get("entry[2].resource.performer[0].identifier.value")).isEqualTo("00032810009");
+        assertThat(bundle.get("entry[2].resource.performer[0].display")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Deve montar o display do performer com nome e sobrenome do OBX-16")
+    void shouldMapObxResponsibleObserverNameAsPerformerDisplay() {
+        String v2 = "MSH|^~\\&|MON|ICU|||20261119100000||ORU^R01|1|P|2.6\r"
+            + "PID|||123^^^HOSP_FICT^PI||SOBRENOME^NOME||19800201|F\r"
+            + "OBX|1|NM|150456^MDC_PULS_OXIM_SAT_O2^MDC||98|262688^MDC_DIM_PERCENT^MDC|||||R|||||00032810009^SOUZA^ANA\r";
+
+        FhirResource bundle = convert(v2);
+
+        assertThat(bundle.get("entry[2].resource.performer[0].identifier.value")).isEqualTo("00032810009");
+        assertThat(bundle.get("entry[2].resource.performer[0].display")).isEqualTo("ANA SOUZA");
+    }
+
+    @Test
+    @DisplayName("Deve omitir performer quando o OBX-16 está ausente")
+    void shouldOmitPerformerWhenObxResponsibleObserverIsAbsent() {
+        String v2 = "MSH|^~\\&|MON|ICU|||20261119100000||ORU^R01|1|P|2.6\r"
+            + "PID|||123^^^HOSP_FICT^PI||SOBRENOME^NOME||19800201|F\r"
+            + "OBX|1|NM|150456^MDC_PULS_OXIM_SAT_O2^MDC||98|262688^MDC_DIM_PERCENT^MDC|||||R\r";
+
+        FhirResource bundle = convert(v2);
+
+        assertThat(bundle.get("entry[2].resource.performer")).isEmpty();
+    }
 }
