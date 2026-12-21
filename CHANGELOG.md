@@ -20,6 +20,9 @@ e este projeto adere a [Semantic Versioning](https://semver.org/lang/pt-BR/).
   - sistema de código pelo `OBX-3.3` (`MDC`, `LN`, `SCT`/`SNM`, `UCUM`); códigos privados (ex.: `99FICT`) saem sem `system`
   - `Patient` com nome, `birthDate`, `gender` e tipo/emissor do identificador
 
+### Consertado
+- v2 → FHIR (`convert`): `OBX-4` vai para `Observation.identifier` (sinais repetidos no mesmo ORU passam a ser distinguíveis) e `OBX-16` para `Observation.performer` como referência lógica a `Practitioner`
+
 ## [0.2.0] - 2026-11-19
 
 ### Adicionado

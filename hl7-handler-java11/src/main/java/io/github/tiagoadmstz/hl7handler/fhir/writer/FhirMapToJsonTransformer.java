@@ -207,6 +207,12 @@ public final class FhirMapToJsonTransformer {
             obs.put("id", "obs-" + (obsIndex++));
             obs.put("status", "final");
 
+            // OBX-4 observation sub-ID distinguishes repeated signals in the same ORU
+            String observationSubId = obx.getFieldValue(4);
+            if (!isBlank(observationSubId)) {
+                obs.putArray("identifier").addObject().put("value", observationSubId);
+            }
+
             // Subject reference
             if (patientId != null && !patientId.isEmpty()) {
                 obs.putObject("subject").put("reference", patientUrn);
@@ -253,6 +259,26 @@ public final class FhirMapToJsonTransformer {
                     obs.put("effectiveDateTime", parsed.toString());
                 } catch (Exception ignored) {
                     obs.put("effectiveDateTime", obsTime);
+                }
+            }
+
+            // OBX-16 responsible observer, referenced logically as Practitioner (no Practitioner resource is created)
+            String responsibleId = obx.getComponentValue(16, 1);
+            if (!isBlank(responsibleId)) {
+                ObjectNode performer = obs.putArray("performer").addObject();
+                performer.put("type", "Practitioner");
+                performer.putObject("identifier").put("value", responsibleId);
+                String responsibleFamily = obx.getComponentValue(16, 2);
+                String responsibleGiven = obx.getComponentValue(16, 3);
+                if (!isBlank(responsibleFamily) || !isBlank(responsibleGiven)) {
+                    List<String> nameParts = new ArrayList<>();
+                    if (!isBlank(responsibleGiven)) {
+                        nameParts.add(responsibleGiven);
+                    }
+                    if (!isBlank(responsibleFamily)) {
+                        nameParts.add(responsibleFamily);
+                    }
+                    performer.put("display", String.join(" ", nameParts));
                 }
             }
 
